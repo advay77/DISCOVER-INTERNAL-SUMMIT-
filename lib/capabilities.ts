@@ -73,6 +73,24 @@ export const CAPABILITIES: CapabilityDef[] = [
   { key: 'retro:view', group: 'Retro', label: 'See the retro', help: 'Plus / Delta / Consider next year.', scopes: ['all', 'none'] },
   { key: 'retro:write', group: 'Retro', label: 'Add retro notes', help: 'Everyone who was there should be able to.', scopes: ['all', 'none'] },
 
+  // Pages (the self-serve site builder)
+  { key: 'pages:view', group: 'Pages', label: 'See pages', help: 'Drafts and published programme/initiative pages.', scopes: ['all', 'none'] },
+  { key: 'pages:edit', group: 'Pages', label: 'Write pages', help: 'Create pages and edit drafts. "own" = only pages you wrote.', scopes: ['all', 'own', 'none'] },
+  { key: 'pages:publish', group: 'Pages', label: 'Publish pages', help: 'Put a page live on the public site, or take it down.', scopes: ['all', 'none'] },
+
+  // Membership database
+  { key: 'members:view', group: 'Members', label: 'See the membership database', help: 'People and organisations connected to DISCOVER, and their history.', scopes: ['all', 'none'] },
+  { key: 'members:edit', group: 'Members', label: 'Edit the membership database', help: 'Add people, organisations and role history.', scopes: ['all', 'none'] },
+  { key: 'members:contact', group: 'Members', label: 'See member emails', help: 'Personal data. Stripped from the response when denied.', scopes: ['all', 'none'], sensitive: true },
+  { key: 'members:export', group: 'Members', label: 'Export member lists', help: 'Download filtered lists and the outreach list as CSV.', scopes: ['all', 'none'], sensitive: true },
+
+  // Workstream hub
+  { key: 'updates:write', group: 'Workstreams', label: 'Post workstream updates', help: 'Share updates, resources and decisions on a workstream page.', scopes: ['all', 'workstream', 'none'] },
+  { key: 'goals:edit', group: 'Workstreams', label: 'Edit DISCOVER goals', help: 'The organisation-wide goals workstreams tie back to.', scopes: ['all', 'none'] },
+
+  // Reports
+  { key: 'reports:view', group: 'Reports', label: 'See reports', help: 'Attendance totals, outreach list counts and member sources.', scopes: ['all', 'none'] },
+
   // Admin
   { key: 'admin:users', group: 'Admin', label: 'Manage people', help: 'Add members, edit every detail, set passwords, deactivate.', scopes: ['all', 'none'], sensitive: true },
   { key: 'admin:roles', group: 'Admin', label: 'Assign roles', help: 'Move a member between roles.', scopes: ['all', 'none'], sensitive: true },
@@ -125,6 +143,8 @@ export const DEFAULT_MATRIX: Record<string, Record<string, Scope>> = {
     'finance:view': 'none',
     'finance:edit': 'none',
     'attendees:export': 'none',
+    'members:export': 'none',
+    'goals:edit': 'none',
     'admin:users': 'none',
     'admin:roles': 'none',
     'admin:permissions': 'none',
@@ -145,6 +165,10 @@ export const DEFAULT_MATRIX: Record<string, Record<string, Scope>> = {
     'chat:use': 'all', 'chat:dm': 'all', 'chat:channel.create': 'all', 'chat:announce': 'workstream',
     'team:view': 'all', 'team:contact': 'all',
     'retro:view': 'all', 'retro:write': 'all',
+    'pages:view': 'all', 'pages:edit': 'own', 'pages:publish': 'none',
+    'members:view': 'none', 'members:edit': 'none', 'members:contact': 'none', 'members:export': 'none',
+    'updates:write': 'workstream', 'goals:edit': 'none',
+    'reports:view': 'none',
     'admin:users': 'none', 'admin:roles': 'none', 'admin:permissions': 'none', 'admin:event': 'none',
   },
 };

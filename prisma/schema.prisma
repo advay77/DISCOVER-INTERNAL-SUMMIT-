@@ -77,6 +77,10 @@ model User {
   reactions       Reaction[]
   hostedEvents    Event[]          @relation("EventHost")
   ownedEvents     Event[]          @relation("EventOwner")
+  pages           Page[]           @relation("PageAuthor")
+  workstreamPosts WorkstreamPost[] @relation("PostAuthor")
+  checklistItems  EventChecklistItem[] @relation("ChecklistOwner")
+  contactRecord   Contact?         @relation("ContactUser")
 }
 
 model Workstream {
@@ -101,6 +105,11 @@ model Workstream {
   retroItems  RetroItem[]
   channels    Channel[]
   events      Event[]
+  /// One or two lines on what this team is for, shown on the workstream hub.
+  mission     String?
+  posts       WorkstreamPost[]
+  goals       WorkstreamGoal[]
+  pages       Page[]
 }
 
 model Membership {
@@ -147,8 +156,16 @@ model Event {
   goalOrganizations Int @default(30)
   goalSurvey      Float @default(4.5)
   isCurrent Boolean  @default(false)
+  /// Online meeting link (Zoom, Teams, Jitsi). Pasted by hand: there is no
+  /// Zoom API connection, so nothing is created or synced automatically.
+  meetingUrl String?
+  /// Optional cap on registrations; null = no limit.
+  capacity   Int?
 
   tasks     Task[]
+  checklist EventChecklistItem[]
+  pages     Page[]
+  contactRoles ContactRole[]
   speakers  Speaker[]
   sessions  Session[]
   sponsors  Sponsor[]
@@ -306,9 +323,22 @@ model Attendee {
   ticketType String   @default("General") // General | VIP | Student | Speaker
   status     String   @default("Pending") // Confirmed | Pending | Waitlist | Cancelled
   paid       Boolean  @default(false)
+  /// Agreed to hear from DISCOVER after the event. Only opted-in people go on
+  /// the outreach list in Reports.
+  optIn      Boolean  @default(false)
+  /// Turned up on the day (set after the event; registrations != attendance).
+  attended   Boolean  @default(false)
+  /// How they heard about the event — linkedin | email | referral | website | campus | member | other
+  source     String?
   eventId    String?
   event      Event?   @relation(fields: [eventId], references: [id])
+  /// The person in the membership database this registration belongs to,
+  /// matched by email when the registration is saved.
+  contactId  String?
+  contact    Contact? @relation(fields: [contactId], references: [id])
   createdAt  DateTime @default(now())
+
+  @@index([contactId])
 }
 
 model OpenQuestion {
@@ -484,4 +514,155 @@ model AuditLog {
   before    String?
   after     String?
   createdAt DateTime @default(now())
+}
+
+// ---------------------------------------------------------------- events: run-sheet
+
+/// One line of an event's checklist, from setup through follow-up. A standard
+/// list is added when an event is created (lib/checklist.ts) and can be edited.
+model EventChecklistItem {
+  id        String    @id @default(cuid())
+  eventId   String
+  event     Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  stage     String    @default("setup") // setup | promotion | delivery | followup
+  label     String
+  done      Boolean   @default(false)
+  doneAt    DateTime?
+  ownerId   String?
+  owner     User?     @relation("ChecklistOwner", fields: [ownerId], references: [id])
+  dueDate   DateTime?
+  order     Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  @@index([eventId])
+}
+
+// ---------------------------------------------------------------- pages (CMS)
+
+/// A page staff write and publish themselves. Published pages are served at
+/// /p/<slug> inside the DISCOVER site layout, so a new programme or initiative
+/// page picks up the theme without anyone touching code.
+model Page {
+  id           String      @id @default(cuid())
+  slug         String      @unique
+  title        String
+  summary      String?
+  template     String      @default("program") // program | initiative | general
+  /// Light markdown: ## headings, - bullets, [links](https://...), blank-line paragraphs.
+  body         String      @default("")
+  ctaLabel     String?
+  ctaUrl       String?
+  status       String      @default("draft") // draft | published
+  publishedAt  DateTime?
+  workstreamId String?
+  workstream   Workstream? @relation(fields: [workstreamId], references: [id])
+  eventId      String?
+  event        Event?      @relation(fields: [eventId], references: [id])
+  authorId     String?
+  author       User?       @relation("PageAuthor", fields: [authorId], references: [id])
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+}
+
+// ---------------------------------------------------------------- membership database
+
+/// A company, school or other body people come to DISCOVER through.
+model Organization {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  kind        String    @default("company") // company | university | nonprofit | other
+  isMember    Boolean   @default(false)
+  memberSince DateTime?
+  notes       String?
+  contacts    Contact[]
+  createdAt   DateTime  @default(now())
+}
+
+/// Anyone connected to DISCOVER — student, attendee, member, volunteer,
+/// speaker, sponsor contact — whether or not they have a login. How they are
+/// connected over time lives in ContactRole.
+model Contact {
+  id             String        @id @default(cuid())
+  name           String
+  email          String?       @unique // gated by members:contact
+  title          String?
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  /// How they first came to DISCOVER — event | linkedin | referral | website | newsletter | campus | member | other
+  source         String        @default("other")
+  /// Free text that narrows the source: which event, which post, who referred them.
+  sourceDetail   String?
+  optIn          Boolean       @default(false)
+  optInAt        DateTime?
+  tags           String? // comma separated
+  notes          String?
+  /// Set when this person also has a DISCOVER OS account (volunteers, board).
+  userId         String?       @unique
+  user           User?         @relation("ContactUser", fields: [userId], references: [id])
+  roles          ContactRole[]
+  registrations  Attendee[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([source])
+}
+
+/// One stretch of someone's relationship with DISCOVER: joined as a student in
+/// 2022, volunteer from 2024, member since 2026. Open-ended while endedAt is null.
+model ContactRole {
+  id        String    @id @default(cuid())
+  contactId String
+  contact   Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  role      String // student | attendee | member | volunteer | speaker | sponsor | mentor | board | alumni
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+  note      String?
+  eventId   String?
+  event     Event?    @relation(fields: [eventId], references: [id])
+  createdAt DateTime  @default(now())
+
+  @@index([contactId])
+  @@index([role])
+}
+
+// ---------------------------------------------------------------- workstream hub
+
+/// DISCOVER's broader goals, which workstreams and their updates tie back to.
+model OrgGoal {
+  id          String           @id @default(cuid())
+  title       String
+  description String?
+  order       Int              @default(0)
+  workstreams WorkstreamGoal[]
+  posts       WorkstreamPost[]
+  createdAt   DateTime         @default(now())
+}
+
+model WorkstreamGoal {
+  id           String     @id @default(cuid())
+  workstreamId String
+  workstream   Workstream @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
+  goalId       String
+  goal         OrgGoal    @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@unique([workstreamId, goalId])
+}
+
+/// An update, resource or decision a workstream shares with everyone.
+model WorkstreamPost {
+  id           String     @id @default(cuid())
+  workstreamId String
+  workstream   Workstream @relation(fields: [workstreamId], references: [id], onDelete: Cascade)
+  kind         String     @default("update") // update | resource | decision
+  title        String
+  body         String?
+  link         String?
+  pinned       Boolean    @default(false)
+  goalId       String?
+  goal         OrgGoal?   @relation(fields: [goalId], references: [id])
+  authorId     String?
+  author       User?      @relation("PostAuthor", fields: [authorId], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@index([workstreamId, createdAt])
 }

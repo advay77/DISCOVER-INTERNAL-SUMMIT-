@@ -31,6 +31,11 @@ registration export. Nothing is invented to fill a screen.
 
 To start over: `npm run db:reset`.
 
+`npm run db:seed:demo` (optional, local only) adds clearly labelled **sample** data for
+the community features — example.com people, "Sample …" organisations, registrations
+on past events, goals, workstream posts, a draft page and event checklists — so the new
+screens can be tried before real data exists. Never run it against production.
+
 ### Signing in
 
 The login screen has **two doors** — *Board &amp; officers* and *Volunteers*. Pick the door,
@@ -62,6 +67,11 @@ The fastest way to test the access model is to sign in as these four in turn:
 | **Files** | Folders, upload, permission-checked downloads, attachable to records |
 | **Team** | Member directory by workstream |
 | **Retro** | Plus / Delta / Consider — everyone can write, including volunteers |
+| **Pages** | Staff write programme / initiative / general pages, preview them, and publish (`pages:publish`) to `/p/<slug>`, which renders in the DISCOVER site layout automatically |
+| **Members** | Membership database: people and organisations, a dated history of roles (student → volunteer → member), source and opt-in; filters in the URL, CSV export of the filtered view. Event registrations with an email link themselves here |
+| **Workstreams** | Shared hub: each team's mission, the DISCOVER goals it serves, who owns which open tasks, and a feed of updates, resources and decisions |
+| **Events (run-sheet)** | Every event gets a setup → promotion → on the day → follow-up checklist with owners and dates; late/unowned steps show as "needs attention". Optional Zoom/Teams link, capacity, per-event registrations with opt-in and attendance |
+| **Reports** | Attendance by event and year with a Board-update paragraph, the opted-in past-attendee outreach list, and new members / contacts / registrations by source, each exportable |
 | **Admin** | Live permission matrix; add members and edit every detail (name, email, title, company, phone, colour, role, workstreams, active, password); rename roles and workstreams; event settings; audit log |
 
 ---

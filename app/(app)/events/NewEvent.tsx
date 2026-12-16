@@ -39,7 +39,8 @@ export function NewEvent({
               <div>
                 <h2 className="display text-[22px] text-ink">New event</h2>
                 <p className="mt-1 text-[12.5px] text-ink-muted">
-                  The Summit is created once a cycle. This is for everything else.
+                  The Summit is created once a cycle. This is for everything else — it comes with a
+                  setup-to-follow-up checklist.
                 </p>
               </div>
               <button onClick={() => setOpen(false)} className="text-ink-faint hover:text-ink">
@@ -141,6 +142,17 @@ export function NewEvent({
                   className="input mt-1.5"
                   placeholder={kind === 'webinar' ? 'Online' : 'Venue or host office'}
                 />
+              </div>
+
+              <div className="grid grid-cols-[1fr_7rem] gap-3">
+                <div>
+                  <label className="label">Online link (optional)</label>
+                  <input name="meetingUrl" type="url" className="input mt-1.5" placeholder="https://zoom.us/j/…" />
+                </div>
+                <div>
+                  <label className="label">Capacity</label>
+                  <input name="capacity" type="number" min={1} className="input mt-1.5" placeholder="—" />
+                </div>
               </div>
 
               {(kind === 'webinar' || kind === 'other') && (

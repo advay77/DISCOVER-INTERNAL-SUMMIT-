@@ -11,6 +11,7 @@
     "db:push": "prisma db push",
     "db:seed": "node --experimental-strip-types prisma/seed.ts",
     "db:reset": "prisma db push --force-reset && npm run db:seed",
+    "db:seed:demo": "node --experimental-strip-types prisma/demo-community.ts",
     "setup": "prisma generate && prisma db push && npm run db:seed",
     "use:sqlite": "node scripts/use-provider.mjs sqlite",
     "use:postgres": "node scripts/use-provider.mjs postgresql",

@@ -15,7 +15,22 @@ export type AttendeeRow = {
   ticketType: string;
   status: string;
   paid: boolean;
+  optIn?: boolean;
+  attended?: boolean;
+  source?: string | null;
 };
+
+const SOURCES: [string, string][] = [
+  ['', 'Not asked'],
+  ['linkedin', 'LinkedIn'],
+  ['newsletter', 'Email / newsletter'],
+  ['referral', 'Referral'],
+  ['website', 'Website'],
+  ['campus', 'Campus outreach'],
+  ['member', 'Member company'],
+  ['event', 'Another event'],
+  ['other', 'Other'],
+];
 
 const TICKETS = ['General', 'VIP', 'Student', 'Speaker'];
 const STATUSES = ['Confirmed', 'Pending', 'Waitlist', 'Cancelled'];
@@ -27,11 +42,16 @@ export function AttendeeList({
   canEdit,
   showContact,
   exportAction,
+  eventId,
+  title = 'Registrations',
 }: {
   attendees: AttendeeRow[];
   canEdit: boolean;
   showContact: boolean;
   exportAction: React.ReactNode;
+  /** Registrations added from an event page belong to that event. */
+  eventId?: string;
+  title?: string;
 }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<string | null>(null);
@@ -50,7 +70,7 @@ export function AttendeeList({
     <section className="card overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5">
         <div>
-          <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-ink">Registrations</h2>
+          <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
           <p className="text-[12.5px] text-ink-muted">
             {shown.length === attendees.length
               ? `${attendees.length} ${attendees.length === 1 ? 'person' : 'people'}`
@@ -124,6 +144,7 @@ export function AttendeeList({
                 {showContact && <th className="th">Email</th>}
                 <th className="th">Ticket</th>
                 <th className="th">Paid</th>
+                <th className="th">Opted in</th>
                 <th className="th">Status</th>
                 {canEdit && <th className="th w-px" />}
               </tr>
@@ -138,8 +159,12 @@ export function AttendeeList({
                     <Pill tone={ticketTone(a.ticketType)}>{a.ticketType}</Pill>
                   </td>
                   <td className="td text-[13px]">{a.paid ? <span className="font-medium text-forest">Paid</span> : <span className="text-ink-faint">Not yet</span>}</td>
+                  <td className="td text-[13px]">{a.optIn ? <span className="font-medium text-forest">Yes</span> : <span className="text-ink-faint">No</span>}</td>
                   <td className="td">
-                    <StatusPill status={a.status} />
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <StatusPill status={a.status} />
+                      {a.attended && <Pill tone="ok">Attended</Pill>}
+                    </span>
                   </td>
                   {canEdit && (
                     <td className="td text-right">
@@ -152,7 +177,7 @@ export function AttendeeList({
               ))}
               {shown.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="td py-8 text-center text-[13px] text-ink-faint">
+                  <td colSpan={8} className="td py-8 text-center text-[13px] text-ink-faint">
                     Nobody matches that search.
                   </td>
                 </tr>
@@ -163,7 +188,12 @@ export function AttendeeList({
       )}
 
       {editing && (
-        <AttendeeForm attendee={editing === 'new' ? null : editing} showContact={showContact} onClose={() => setEditing(null)} />
+        <AttendeeForm
+          attendee={editing === 'new' ? null : editing}
+          showContact={showContact}
+          eventId={eventId}
+          onClose={() => setEditing(null)}
+        />
       )}
     </section>
   );
@@ -172,10 +202,12 @@ export function AttendeeList({
 function AttendeeForm({
   attendee,
   showContact,
+  eventId,
   onClose,
 }: {
   attendee: AttendeeRow | null;
   showContact: boolean;
+  eventId?: string;
   onClose: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -204,6 +236,7 @@ function AttendeeForm({
 
         <form key={formKey} action={(fd) => start(async () => done(await saveAttendee(fd)))} className="space-y-3.5">
           {attendee && <input type="hidden" name="id" value={attendee.id} />}
+          {!attendee && eventId && <input type="hidden" name="eventId" value={eventId} />}
           <div>
             <label className="label" htmlFor="att-name">Full name</label>
             <input id="att-name" name="name" className="input mt-1.5" defaultValue={attendee?.name} required autoFocus />
@@ -240,6 +273,25 @@ function AttendeeForm({
             <input type="checkbox" name="paid" defaultChecked={attendee?.paid ?? false} className="h-4 w-4 accent-brand" />
             Ticket paid
           </label>
+          <label className="flex items-start gap-2.5 text-[13.5px] text-ink">
+            <input type="checkbox" name="optIn" defaultChecked={attendee?.optIn ?? false} className="mt-0.5 h-4 w-4 accent-brand" />
+            <span>
+              Happy to hear from DISCOVER
+              <span className="block text-[12px] text-ink-faint">Only opted-in people go on the outreach list in Reports.</span>
+            </span>
+          </label>
+          <label className="flex items-center gap-2.5 text-[13.5px] text-ink">
+            <input type="checkbox" name="attended" defaultChecked={attendee?.attended ?? false} className="h-4 w-4 accent-brand" />
+            Attended on the day
+          </label>
+          <div>
+            <label className="label" htmlFor="att-source">How they heard about it</label>
+            <select id="att-source" name="source" className="input mt-1.5" defaultValue={attendee?.source ?? ''}>
+              {SOURCES.map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+            </select>
+          </div>
 
           {error && <p className="text-[13px] font-medium text-brick">{error}</p>}
 
