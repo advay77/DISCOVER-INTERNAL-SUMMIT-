@@ -18,6 +18,9 @@ import {
 } from '@/lib/validate';
 import { SESSION_KINDS, fromInputTime, toMinutes } from '@/lib/agenda';
 import { hashPassword } from '@/lib/auth';
+import { standardChecklist, STAGES } from '@/lib/checklist';
+import { CONTACT_ROLES, SOURCES, ORG_KINDS } from '@/lib/members';
+import { TEMPLATES, slugify, validSlug, safeUrl } from '@/lib/pages';
 
 async function log(actorId: string, verb: string, entityType: string, summary: string, entityId?: string) {
   await db.activityLog.create({ data: { actorId, verb, entityType, entityId, summary } });
@@ -144,6 +147,10 @@ export async function createEvent(data: FormData) {
       workstreamId: validId(data.get('workstreamId')),
       status: 'planning',
       isCurrent: false,
+      meetingUrl: safeUrl(data.get('meetingUrl') as string),
+      capacity: data.get('capacity') ? wholeNumber(data.get('capacity'), 1, 100000, 100) : null,
+      // Every event starts with the standard run-sheet, setup through follow-up.
+      checklist: { create: standardChecklist(start, kind) },
     },
   });
 
@@ -666,14 +673,31 @@ export async function saveAttendee(data: FormData) {
     ticketType: oneOf(data.get('ticketType'), TICKET_TYPES, 'General'),
     status: oneOf(data.get('status'), ATTENDEE_STATUSES, 'Pending'),
     paid: data.get('paid') === 'on' || data.get('paid') === 'true',
+    optIn: data.get('optIn') === 'on' || data.get('optIn') === 'true',
+    attended: data.get('attended') === 'on' || data.get('attended') === 'true',
+    source: data.has('source') ? oneOf(data.get('source'), ['', ...SOURCES] as const, '') || null : existing?.source ?? null,
   };
 
-  if (existing) {
-    await db.attendee.update({ where: { id: existing.id }, data: fields });
-  } else {
-    const event = await db.event.findFirst({ where: { isCurrent: true }, select: { id: true } });
-    await db.attendee.create({ data: { ...fields, eventId: event?.id ?? null } });
+  let eventId = existing?.eventId ?? null;
+  if (!existing) {
+    // A registration for a named event (from the event page), else the current cycle.
+    const requested = validId(data.get('eventId'));
+    const event = requested
+      ? await db.event.findUnique({ where: { id: requested }, select: { id: true } })
+      : await db.event.findFirst({ where: { isCurrent: true }, select: { id: true } });
+    eventId = event?.id ?? null;
   }
+
+  // Match the registration to a person in the membership database by email,
+  // so their history builds itself instead of being typed twice.
+  const contactId = email ? await linkContact(email, name, fields.company, fields.source, fields.optIn, eventId) : existing?.contactId ?? null;
+
+  if (existing) {
+    await db.attendee.update({ where: { id: existing.id }, data: { ...fields, contactId } });
+  } else {
+    await db.attendee.create({ data: { ...fields, eventId, contactId } });
+  }
+  if (eventId) revalidatePath(`/events/${eventId}`);
   await log(user.id, existing ? 'updated' : 'registered', 'attendee', `${name} · ${fields.ticketType} · ${fields.status}`);
   revalidatePath('/attendees');
   revalidatePath('/dashboard');
@@ -820,4 +844,470 @@ export async function createTasksFromNotes(rows: unknown) {
   revalidatePath('/tasks');
   revalidatePath('/dashboard');
   return { ok: true, created, skipped };
+}
+
+/* ------------------------------------------------------- membership linking */
+
+/**
+ * Finds or creates the membership-database record for a registrant and makes
+ * sure their history shows they registered for this event. Opting in on any
+ * registration opts the person in; it never silently opts them out.
+ */
+async function linkContact(
+  email: string,
+  name: string,
+  company: string | null,
+  source: string | null,
+  optIn: boolean,
+  eventId: string | null,
+): Promise<string> {
+  let contact = await db.contact.findUnique({ where: { email } });
+  if (!contact) {
+    const org = company ? await upsertOrganization(company) : null;
+    contact = await db.contact.create({
+      data: {
+        name,
+        email,
+        organizationId: org?.id ?? null,
+        source: source && (SOURCES as readonly string[]).includes(source) ? source : 'event',
+        optIn,
+        optInAt: optIn ? new Date() : null,
+      },
+    });
+  } else if (optIn && !contact.optIn) {
+    await db.contact.update({ where: { id: contact.id }, data: { optIn: true, optInAt: new Date() } });
+  }
+  if (eventId) {
+    const already = await db.contactRole.findFirst({ where: { contactId: contact.id, role: 'attendee', eventId } });
+    if (!already) {
+      const ev = await db.event.findUnique({ where: { id: eventId }, select: { startDate: true, endDate: true } });
+      await db.contactRole.create({
+        data: { contactId: contact.id, role: 'attendee', eventId, startedAt: ev?.startDate ?? new Date(), endedAt: ev?.endDate ?? null },
+      });
+    }
+  }
+  revalidatePath('/members');
+  return contact.id;
+}
+
+async function upsertOrganization(name: string) {
+  const clean = text(name, BOUND.name);
+  if (!clean) return null;
+  return db.organization.upsert({ where: { name: clean }, update: {}, create: { name: clean } });
+}
+
+/* ------------------------------------------------------------------ pages */
+
+export async function savePage(data: FormData) {
+  const user = await requireUser();
+  if (scopeOf(user, 'pages:edit') === 'none') return { error: 'You cannot write pages.' };
+
+  const pid = validId(data.get('id'));
+  const existing = pid ? await db.page.findUnique({ where: { id: pid } }) : null;
+  if (pid && !existing) return { error: 'Page not found.' };
+  if (existing && !allows(user, 'pages:edit', { ownerId: existing.authorId })) return { error: 'You can only edit pages you wrote.' };
+
+  const title = text(data.get('title'), BOUND.title);
+  if (!title) return { error: 'Give the page a title.' };
+  const slug = slugify(text(data.get('slug'), 80) || title);
+  if (!validSlug(slug)) return { error: 'That web address is not allowed. Use letters, numbers and dashes.' };
+  const clash = await db.page.findUnique({ where: { slug } });
+  if (clash && clash.id !== existing?.id) return { error: `Another page already uses /p/${slug}.` };
+
+  const ctaUrlRaw = text(data.get('ctaUrl'), 500);
+  const ctaUrl = safeUrl(ctaUrlRaw);
+  if (ctaUrlRaw && !ctaUrl) return { error: 'The button link must start with https:// or /.' };
+
+  const fields = {
+    title,
+    slug,
+    summary: optionalText(data.get('summary'), BOUND.shortText),
+    template: oneOf(data.get('template'), TEMPLATES, 'program'),
+    body: text(data.get('body'), 20000),
+    ctaLabel: optionalText(data.get('ctaLabel'), 60),
+    ctaUrl,
+    workstreamId: validId(data.get('workstreamId')),
+    eventId: validId(data.get('eventId')),
+  };
+
+  const page = existing
+    ? await db.page.update({ where: { id: existing.id }, data: fields })
+    : await db.page.create({ data: { ...fields, authorId: user.id, status: 'draft' } });
+  await log(user.id, existing ? 'updated' : 'created', 'page', title, page.id);
+  revalidatePath('/pages');
+  revalidatePath(`/p/${slug}`);
+  if (existing && existing.slug !== slug) revalidatePath(`/p/${existing.slug}`);
+  return { ok: true, id: page.id };
+}
+
+export async function setPageStatus(pageId: string, status: string) {
+  const user = await requireUser();
+  if (!can(user, 'pages:publish')) return { error: 'You cannot publish pages.' };
+  const page = validId(pageId) ? await db.page.findUnique({ where: { id: pageId } }) : null;
+  if (!page) return { error: 'Page not found.' };
+  const next = oneOf(status, ['draft', 'published'] as const, 'draft');
+  await db.page.update({
+    where: { id: page.id },
+    data: { status: next, publishedAt: next === 'published' ? page.publishedAt ?? new Date() : page.publishedAt },
+  });
+  await db.auditLog.create({ data: { actorId: user.id, action: `page.${next}`, target: `/p/${page.slug}` } });
+  await log(user.id, next === 'published' ? 'published' : 'unpublished', 'page', page.title, page.id);
+  revalidatePath('/pages');
+  revalidatePath(`/pages/${page.id}`);
+  revalidatePath(`/p/${page.slug}`);
+  return { ok: true };
+}
+
+export async function deletePage(pageId: string) {
+  const user = await requireUser();
+  const page = validId(pageId) ? await db.page.findUnique({ where: { id: pageId } }) : null;
+  if (!page) return { error: 'Page not found.' };
+  if (page.status === 'published' && !can(user, 'pages:publish')) return { error: 'Unpublish the page first.' };
+  if (!allows(user, 'pages:edit', { ownerId: page.authorId })) return { error: 'You can only delete pages you wrote.' };
+  await db.page.delete({ where: { id: page.id } });
+  await db.auditLog.create({ data: { actorId: user.id, action: 'page.delete', target: `/p/${page.slug}` } });
+  revalidatePath('/pages');
+  return { ok: true };
+}
+
+/* ---------------------------------------------------- membership database */
+
+export async function saveContact(data: FormData) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+
+  const cid = validId(data.get('id'));
+  const existing = cid ? await db.contact.findUnique({ where: { id: cid } }) : null;
+  if (cid && !existing) return { error: 'Person not found.' };
+
+  const name = text(data.get('name'), BOUND.name);
+  if (!name) return { error: 'A person needs a name.' };
+
+  let email = existing?.email ?? null;
+  if (can(user, 'members:contact')) {
+    const raw = text(data.get('email'), BOUND.email);
+    email = raw ? validEmail(raw) : null;
+    if (raw && !email) return { error: 'That email address does not look right.' };
+    if (email) {
+      const clash = await db.contact.findUnique({ where: { email } });
+      if (clash && clash.id !== existing?.id) return { error: `${clash.name} already has that email.` };
+    }
+  }
+
+  const orgName = text(data.get('organization'), BOUND.name);
+  const org = orgName ? await upsertOrganization(orgName) : null;
+  const optIn = data.get('optIn') === 'on';
+  const tags = text(data.get('tags'), BOUND.shortText)
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 12)
+    .join(', ');
+
+  const fields = {
+    name,
+    email,
+    title: optionalText(data.get('title'), BOUND.title),
+    organizationId: org?.id ?? null,
+    source: oneOf(data.get('source'), SOURCES, (existing?.source as any) ?? 'other'),
+    sourceDetail: optionalText(data.get('sourceDetail'), BOUND.shortText),
+    optIn,
+    optInAt: optIn ? existing?.optInAt ?? new Date() : null,
+    tags: tags || null,
+    notes: optionalText(data.get('notes'), BOUND.notes),
+  };
+
+  let contactId: string;
+  if (existing) {
+    await db.contact.update({ where: { id: existing.id }, data: fields });
+    contactId = existing.id;
+  } else {
+    const firstRole = oneOf(data.get('role'), CONTACT_ROLES, 'attendee');
+    const created = await db.contact.create({
+      data: {
+        ...fields,
+        roles: { create: { role: firstRole, startedAt: validDate(data.get('since')) ?? new Date() } },
+      },
+    });
+    contactId = created.id;
+  }
+  await log(user.id, existing ? 'updated' : 'added', 'contact', name, contactId);
+  revalidatePath('/members');
+  revalidatePath(`/members/${contactId}`);
+  return { ok: true, id: contactId };
+}
+
+export async function addContactRole(data: FormData) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const contactId = validId(data.get('contactId'));
+  const contact = contactId ? await db.contact.findUnique({ where: { id: contactId } }) : null;
+  if (!contact) return { error: 'Person not found.' };
+  const role = oneOf(data.get('role'), CONTACT_ROLES, 'member');
+  const startedAt = validDate(data.get('startedAt')) ?? new Date();
+  const endedAt = validDate(data.get('endedAt'));
+  if (endedAt && endedAt < startedAt) return { error: 'The end date is before the start date.' };
+  await db.contactRole.create({
+    data: { contactId: contact.id, role, startedAt, endedAt, note: optionalText(data.get('note'), BOUND.shortText) },
+  });
+  await log(user.id, 'added', 'contact', `${contact.name} → ${role}`, contact.id);
+  revalidatePath('/members');
+  revalidatePath(`/members/${contact.id}`);
+  return { ok: true };
+}
+
+export async function endContactRole(roleId: string) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const row = validId(roleId) ? await db.contactRole.findUnique({ where: { id: roleId } }) : null;
+  if (!row) return { error: 'Not found.' };
+  await db.contactRole.update({ where: { id: row.id }, data: { endedAt: row.endedAt ? null : new Date() } });
+  revalidatePath(`/members/${row.contactId}`);
+  revalidatePath('/members');
+  return { ok: true };
+}
+
+export async function deleteContactRole(roleId: string) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const row = validId(roleId) ? await db.contactRole.findUnique({ where: { id: roleId } }) : null;
+  if (!row) return { error: 'Not found.' };
+  await db.contactRole.delete({ where: { id: row.id } });
+  revalidatePath(`/members/${row.contactId}`);
+  revalidatePath('/members');
+  return { ok: true };
+}
+
+export async function saveOrganization(data: FormData) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const oid = validId(data.get('id'));
+  const org = oid ? await db.organization.findUnique({ where: { id: oid } }) : null;
+  if (!org) return { error: 'Organisation not found.' };
+  const isMember = data.get('isMember') === 'on';
+  await db.organization.update({
+    where: { id: org.id },
+    data: {
+      kind: oneOf(data.get('kind'), ORG_KINDS, org.kind as any),
+      isMember,
+      memberSince: isMember ? validDate(data.get('memberSince')) ?? org.memberSince ?? new Date() : null,
+      notes: optionalText(data.get('notes'), BOUND.notes),
+    },
+  });
+  await log(user.id, 'updated', 'organization', org.name, org.id);
+  revalidatePath('/members');
+  return { ok: true };
+}
+
+/* ---------------------------------------------------------- workstream hub */
+
+async function workstreamFor(id: unknown) {
+  const wid = validId(id);
+  return wid ? db.workstream.findUnique({ where: { id: wid } }) : null;
+}
+
+export async function createWorkstreamPost(data: FormData) {
+  const user = await requireUser();
+  const ws = await workstreamFor(data.get('workstreamId'));
+  if (!ws) return { error: 'Workstream not found.' };
+  if (!allows(user, 'updates:write', { workstreamId: ws.id, workstream: ws })) {
+    return { error: 'Only members of this workstream can post here.' };
+  }
+  const title = text(data.get('title'), BOUND.title);
+  if (!title) return { error: 'Give the update a title.' };
+  const linkRaw = text(data.get('link'), 500);
+  const link = safeUrl(linkRaw);
+  if (linkRaw && !link) return { error: 'Links must start with https://.' };
+  const post = await db.workstreamPost.create({
+    data: {
+      workstreamId: ws.id,
+      kind: oneOf(data.get('kind'), ['update', 'resource', 'decision'] as const, 'update'),
+      title,
+      body: optionalText(data.get('body'), BOUND.notes),
+      link,
+      goalId: validId(data.get('goalId')),
+      authorId: user.id,
+    },
+  });
+  await log(user.id, 'posted', 'workstream', `${ws.name}: ${title}`, post.id);
+  revalidatePath('/workstreams');
+  revalidatePath(`/workstreams/${ws.key}`);
+  return { ok: true };
+}
+
+export async function deleteWorkstreamPost(postId: string) {
+  const user = await requireUser();
+  const post = validId(postId)
+    ? await db.workstreamPost.findUnique({ where: { id: postId }, include: { workstream: true } })
+    : null;
+  if (!post) return { error: 'Not found.' };
+  const mine = post.authorId === user.id;
+  if (!mine && scopeOf(user, 'updates:write') !== 'all') return { error: 'You can only remove your own posts.' };
+  await db.workstreamPost.delete({ where: { id: post.id } });
+  revalidatePath('/workstreams');
+  revalidatePath(`/workstreams/${post.workstream.key}`);
+  return { ok: true };
+}
+
+export async function togglePostPin(postId: string) {
+  const user = await requireUser();
+  const post = validId(postId)
+    ? await db.workstreamPost.findUnique({ where: { id: postId }, include: { workstream: true } })
+    : null;
+  if (!post) return { error: 'Not found.' };
+  if (!allows(user, 'updates:write', { workstreamId: post.workstreamId, workstream: post.workstream })) {
+    return { error: 'You cannot pin here.' };
+  }
+  await db.workstreamPost.update({ where: { id: post.id }, data: { pinned: !post.pinned } });
+  revalidatePath(`/workstreams/${post.workstream.key}`);
+  return { ok: true };
+}
+
+export async function updateWorkstreamHub(data: FormData) {
+  const user = await requireUser();
+  const ws = await workstreamFor(data.get('workstreamId'));
+  if (!ws) return { error: 'Workstream not found.' };
+  const isLead = ws.leadId === user.id;
+  if (!isLead && !can(user, 'goals:edit')) return { error: 'Only the lead or the board can change this.' };
+  const goalIds = data.getAll('goalIds').map(validId).filter((x): x is string => !!x).slice(0, 20);
+  await db.$transaction([
+    db.workstream.update({ where: { id: ws.id }, data: { mission: optionalText(data.get('mission'), BOUND.shortText) } }),
+    db.workstreamGoal.deleteMany({ where: { workstreamId: ws.id } }),
+    ...goalIds.map((goalId) => db.workstreamGoal.create({ data: { workstreamId: ws.id, goalId } })),
+  ]);
+  revalidatePath('/workstreams');
+  revalidatePath(`/workstreams/${ws.key}`);
+  return { ok: true };
+}
+
+export async function saveGoal(data: FormData) {
+  const user = await requireUser();
+  if (!can(user, 'goals:edit')) return { error: 'You cannot edit DISCOVER goals.' };
+  const title = text(data.get('title'), BOUND.title);
+  if (!title) return { error: 'A goal needs a title.' };
+  const gid = validId(data.get('id'));
+  const fields = { title, description: optionalText(data.get('description'), BOUND.shortText) };
+  if (gid) await db.orgGoal.update({ where: { id: gid }, data: fields });
+  else {
+    const count = await db.orgGoal.count();
+    await db.orgGoal.create({ data: { ...fields, order: count } });
+  }
+  await db.auditLog.create({ data: { actorId: user.id, action: gid ? 'goal.update' : 'goal.create', target: title } });
+  revalidatePath('/workstreams');
+  return { ok: true };
+}
+
+export async function deleteGoal(goalId: string) {
+  const user = await requireUser();
+  if (!can(user, 'goals:edit')) return { error: 'You cannot edit DISCOVER goals.' };
+  const goal = validId(goalId) ? await db.orgGoal.findUnique({ where: { id: goalId } }) : null;
+  if (!goal) return { error: 'Not found.' };
+  await db.workstreamPost.updateMany({ where: { goalId: goal.id }, data: { goalId: null } });
+  await db.orgGoal.delete({ where: { id: goal.id } });
+  await db.auditLog.create({ data: { actorId: user.id, action: 'goal.delete', target: goal.title } });
+  revalidatePath('/workstreams');
+  return { ok: true };
+}
+
+/* --------------------------------------------------- event run-sheet + edit */
+
+async function editableEvent(user: Awaited<ReturnType<typeof requireUser>>, eventId: unknown) {
+  const eid = validId(eventId);
+  const event = eid ? await db.event.findUnique({ where: { id: eid }, include: { workstream: true } }) : null;
+  if (!event) return null;
+  return allows(user, 'tasks:edit', event) ? event : null;
+}
+
+export async function updateEventDetails(data: FormData) {
+  const user = await requireUser();
+  const event = await editableEvent(user, data.get('eventId'));
+  if (!event) return { error: 'You cannot edit this event.' };
+  const linkRaw = text(data.get('meetingUrl'), 500);
+  const meetingUrl = safeUrl(linkRaw);
+  if (linkRaw && (!meetingUrl || !meetingUrl.startsWith('https://'))) return { error: 'The meeting link must start with https://.' };
+  const cap = text(data.get('capacity'), 7);
+  await db.event.update({
+    where: { id: event.id },
+    data: {
+      status: oneOf(data.get('status'), ['planning', 'scheduled', 'complete', 'cancelled'] as const, event.status as any),
+      meetingUrl,
+      capacity: cap ? wholeNumber(cap, 1, 100000, event.capacity ?? 100) : null,
+    },
+  });
+  await log(user.id, 'updated', 'event', event.name, event.id);
+  revalidatePath(`/events/${event.id}`);
+  revalidatePath('/events');
+  return { ok: true };
+}
+
+export async function toggleChecklistItem(itemId: string) {
+  const user = await requireUser();
+  const item = validId(itemId) ? await db.eventChecklistItem.findUnique({ where: { id: itemId } }) : null;
+  if (!item) return { error: 'Not found.' };
+  const event = await editableEvent(user, item.eventId);
+  // The person a step is assigned to can always tick it off.
+  if (!event && item.ownerId !== user.id) return { error: 'You cannot change this checklist.' };
+  await db.eventChecklistItem.update({
+    where: { id: item.id },
+    data: { done: !item.done, doneAt: item.done ? null : new Date() },
+  });
+  revalidatePath(`/events/${item.eventId}`);
+  revalidatePath('/events');
+  return { ok: true };
+}
+
+export async function addChecklistItem(data: FormData) {
+  const user = await requireUser();
+  const event = await editableEvent(user, data.get('eventId'));
+  if (!event) return { error: 'You cannot change this checklist.' };
+  const label = text(data.get('label'), BOUND.title);
+  if (!label) return { error: 'Write what needs doing.' };
+  const count = await db.eventChecklistItem.count({ where: { eventId: event.id } });
+  await db.eventChecklistItem.create({
+    data: {
+      eventId: event.id,
+      label,
+      stage: oneOf(data.get('stage'), STAGES, 'setup'),
+      ownerId: validId(data.get('ownerId')),
+      dueDate: validDate(data.get('dueDate')),
+      order: count,
+    },
+  });
+  revalidatePath(`/events/${event.id}`);
+  return { ok: true };
+}
+
+export async function assignChecklistItem(itemId: string, ownerId: string) {
+  const user = await requireUser();
+  const item = validId(itemId) ? await db.eventChecklistItem.findUnique({ where: { id: itemId } }) : null;
+  if (!item) return { error: 'Not found.' };
+  if (!(await editableEvent(user, item.eventId))) return { error: 'You cannot change this checklist.' };
+  const owner = validId(ownerId);
+  await db.eventChecklistItem.update({ where: { id: item.id }, data: { ownerId: owner } });
+  if (owner) await notify(owner, user.id, `${user.name} gave you “${item.label}”`, `/events/${item.eventId}`);
+  revalidatePath(`/events/${item.eventId}`);
+  return { ok: true };
+}
+
+export async function deleteChecklistItem(itemId: string) {
+  const user = await requireUser();
+  const item = validId(itemId) ? await db.eventChecklistItem.findUnique({ where: { id: itemId } }) : null;
+  if (!item) return { error: 'Not found.' };
+  if (!(await editableEvent(user, item.eventId))) return { error: 'You cannot change this checklist.' };
+  await db.eventChecklistItem.delete({ where: { id: item.id } });
+  revalidatePath(`/events/${item.eventId}`);
+  return { ok: true };
+}
+
+export async function addStandardChecklist(eventId: string) {
+  const user = await requireUser();
+  const event = await editableEvent(user, eventId);
+  if (!event) return { error: 'You cannot change this checklist.' };
+  const existing = await db.eventChecklistItem.count({ where: { eventId: event.id } });
+  if (existing) return { error: 'This event already has a checklist.' };
+  await db.eventChecklistItem.createMany({
+    data: standardChecklist(event.startDate, event.kind).map((s) => ({ ...s, eventId: event.id })),
+  });
+  revalidatePath(`/events/${event.id}`);
+  return { ok: true };
 }

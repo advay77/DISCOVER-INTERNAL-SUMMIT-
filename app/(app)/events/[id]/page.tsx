@@ -1,6 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { requireUser, can, scopeFilter, scopeOf } from '@/lib/authz';
+import { requireUser, can, scopeFilter, scopeOf, allows } from '@/lib/authz';
+import { RunSheet } from './RunSheet';
+import { EventSettingsForm } from './EventSettingsForm';
+import { AttendeeList } from '../../attendees/AttendeeList';
 import { db } from '@/lib/db';
 import { Card, Pill, Avatar, StatusPill, Empty, Bar } from '@/components/ui';
 import { Thread } from '@/components/Thread';
@@ -20,7 +23,8 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
   // A restricted workstream's event is closed to anyone outside the board.
   if (event.workstream?.restricted && scopeOf(user, 'finance:view') === 'none') notFound();
 
-  const [tasks, attendees] = await Promise.all([
+  const showContact = can(user, 'attendees:contact');
+  const [tasks, registrations, checklist, people] = await Promise.all([
     can(user, 'tasks:view')
       ? db.task.findMany({
           where: { AND: [scopeFilter(user, 'tasks:view'), { eventId: id }] },
@@ -29,8 +33,15 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
           take: 100,
         })
       : [],
-    can(user, 'attendees:view') ? db.attendee.count({ where: { eventId: id } }) : 0,
+    can(user, 'attendees:view')
+      ? db.attendee.findMany({ where: { eventId: id }, orderBy: { createdAt: 'desc' }, take: 1000 })
+      : [],
+    db.eventChecklistItem.findMany({ where: { eventId: id }, orderBy: [{ order: 'asc' }] }),
+    db.user.findMany({ where: { isActive: true }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
   ]);
+  const attendees = registrations.filter((a) => a.status !== 'Cancelled').length;
+  const attendedCount = registrations.filter((a) => a.attended).length;
+  const canEditEvent = allows(user, 'tasks:edit', event);
 
   const done = tasks.filter((t) => t.status === 'done').length;
   const away = daysUntil(event.startDate);
@@ -117,7 +128,7 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
       )}
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1.5fr_1fr]">
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {/* Who is running it */}
           <Card title="Who is running it">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
@@ -151,13 +162,39 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
                   </Pill>
                 </dd>
               </div>
-              {can(user, 'attendees:view') && attendees > 0 && (
+              {can(user, 'attendees:view') && (
                 <div>
                   <dt className="label">Registered</dt>
-                  <dd className="mt-1.5 text-[13.5px] font-medium">{attendees}</dd>
+                  <dd className="mt-1.5 text-[13.5px] font-medium">
+                    {attendees}
+                    {event.capacity ? <span className="text-ink-faint"> / {event.capacity}</span> : null}
+                    {attendedCount > 0 && <span className="text-ink-faint"> · {attendedCount} attended</span>}
+                  </dd>
                 </div>
               )}
+              <div className="col-span-2 sm:col-span-3">
+                <dt className="label">Online link</dt>
+                <dd className="mt-1.5 text-[13.5px]">
+                  {event.meetingUrl ? (
+                    <a href={event.meetingUrl} target="_blank" rel="noreferrer noopener" className="font-medium text-brand hover:underline">
+                      Join the meeting ↗
+                    </a>
+                  ) : (
+                    <span className="text-ink-faint">None — add a Zoom or Teams link if it runs online.</span>
+                  )}
+                </dd>
+              </div>
             </dl>
+            {canEditEvent && (
+              <div className="mt-4">
+                <EventSettingsForm
+                  eventId={event.id}
+                  status={event.status}
+                  meetingUrl={event.meetingUrl}
+                  capacity={event.capacity}
+                />
+              </div>
+            )}
 
             {event.guest && (
               <div className="mt-5 border-t border-line pt-5">
@@ -179,6 +216,46 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
               </div>
             )}
           </Card>
+
+          {/* Setup through follow-up, at a glance */}
+          <Card title="Checklist">
+            <RunSheet
+              eventId={event.id}
+              items={checklist.map((c) => ({
+                id: c.id,
+                stage: c.stage,
+                label: c.label,
+                done: c.done,
+                dueDate: c.dueDate ? c.dueDate.toISOString() : null,
+                ownerId: c.ownerId,
+              }))}
+              people={people}
+              canEdit={canEditEvent}
+              meId={user.id}
+            />
+          </Card>
+
+          {can(user, 'attendees:view') && (
+            <AttendeeList
+              title={`Registrations — ${attendees}`}
+              eventId={event.id}
+              attendees={registrations.map((a) => ({
+                id: a.id,
+                name: a.name,
+                company: a.company,
+                email: showContact ? a.email : null,
+                ticketType: a.ticketType,
+                status: a.status,
+                paid: a.paid,
+                optIn: a.optIn,
+                attended: a.attended,
+                source: a.source,
+              }))}
+              canEdit={can(user, 'attendees:edit')}
+              showContact={showContact}
+              exportAction={null}
+            />
+          )}
 
           {/* Its tasks */}
           <Card

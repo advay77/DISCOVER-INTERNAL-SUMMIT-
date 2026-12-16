@@ -205,6 +205,42 @@ export const IconSummary = ({ size = 16, className }: P) => (
   </svg>
 );
 
+export const IconPage = ({ size = 16, className }: P) => (
+  <svg {...base(size, className)}>
+    <path d="M6 2.8h8.2L19 7.6v13.6H6Z" />
+    <path d="M14 2.8v5h5M9 12h7M9 15.5h7M9 19h4" />
+  </svg>
+);
+
+export const IconMembers = ({ size = 16, className }: P) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="7.5" r="3.3" />
+    <path d="M5.5 20c.6-3.6 3.2-5.6 6.5-5.6s5.9 2 6.5 5.6" />
+    <circle cx="4.8" cy="10" r="2" />
+    <circle cx="19.2" cy="10" r="2" />
+  </svg>
+);
+
+export const IconReport = ({ size = 16, className }: P) => (
+  <svg {...base(size, className)}>
+    <path d="M3.5 20.5h17" />
+    <rect x="5" y="12" width="3.2" height="6" rx=".6" />
+    <rect x="10.4" y="7.5" width="3.2" height="10.5" rx=".6" />
+    <rect x="15.8" y="4" width="3.2" height="14" rx=".6" />
+  </svg>
+);
+
+export const IconStreams = ({ size = 16, className }: P) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="12" r="2.6" />
+    <circle cx="5" cy="5.5" r="1.9" />
+    <circle cx="19" cy="5.5" r="1.9" />
+    <circle cx="5" cy="18.5" r="1.9" />
+    <circle cx="19" cy="18.5" r="1.9" />
+    <path d="M6.5 7l3.6 3.3M17.5 7l-3.6 3.3M6.5 17l3.6-3.3M17.5 17l-3.6-3.3" />
+  </svg>
+);
+
 export const NAV_ICONS = {
   summary: IconSummary,
   dashboard: IconDashboard,
@@ -220,6 +256,10 @@ export const NAV_ICONS = {
   team: IconTeam,
   retro: IconRetro,
   admin: IconAdmin,
+  pages: IconPage,
+  members: IconMembers,
+  reports: IconReport,
+  workstreams: IconStreams,
 } as const;
 
 export type NavIconKey = keyof typeof NAV_ICONS;

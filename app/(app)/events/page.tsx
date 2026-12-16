@@ -7,6 +7,7 @@ import { IconAgenda, IconSpeaker, IconTeam, IconCheck } from '@/components/icons
 import { longDate, daysUntil, relativeTime } from '@/lib/format';
 import { NewEvent } from './NewEvent';
 import { KIND_LABEL, KIND_TONE, EVENT_KINDS } from '@/lib/eventKinds';
+import { checklistHealth } from '@/lib/checklist';
 
 export default async function EventsPage({
   searchParams,
@@ -29,6 +30,7 @@ export default async function EventsPage({
         host: true,
         workstream: true,
         _count: { select: { tasks: true, attendees: true } },
+        checklist: { select: { done: true, dueDate: true } },
       },
     }),
     db.workstream.findMany({ where: visibleWorkstreams(user), orderBy: { order: 'asc' } }),
@@ -46,6 +48,7 @@ export default async function EventsPage({
 
   const Row = ({ e }: { e: (typeof events)[number] }) => {
     const away = daysUntil(e.startDate);
+    const health = checklistHealth(e.checklist);
     return (
       <Link prefetch={false}
         href={`/events/${e.id}`}
@@ -79,6 +82,14 @@ export default async function EventsPage({
         <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[92px] sm:pl-0">
           {e._count.tasks > 0 && (
             <span className="text-[11.5px] text-ink-faint">{e._count.tasks} tasks</span>
+          )}
+          {e._count.attendees > 0 && (
+            <span className="text-[11.5px] text-ink-faint">{e._count.attendees} registered</span>
+          )}
+          {health.total > 0 && (
+            <Pill tone={health.late ? 'bad' : health.open ? 'neutral' : 'ok'}>
+              {health.late ? `${health.late} need attention` : health.open ? `${health.done}/${health.total} ready` : 'Checklist done'}
+            </Pill>
           )}
           {e.owner && <Avatar name={e.owner.name} accent={e.owner.accent} size={22} />}
           <Pill tone={KIND_TONE[e.kind] ?? 'neutral'}>{KIND_LABEL[e.kind] ?? e.kind}</Pill>

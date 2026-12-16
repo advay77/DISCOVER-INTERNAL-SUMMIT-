@@ -12,7 +12,7 @@ export default async function AttendeesPage() {
 
   const [event, attendees] = await Promise.all([
     currentEvent(),
-    db.attendee.findMany({ orderBy: { createdAt: 'desc' }, take: 1000 }),
+    db.attendee.findMany({ where: { OR: [{ eventId: null }, { event: { is: { isCurrent: true } } }] }, orderBy: { createdAt: 'desc' }, take: 1000 }),
   ]);
 
   const active = attendees.filter((a) => a.status !== 'Cancelled');
@@ -84,6 +84,9 @@ export default async function AttendeesPage() {
           ticketType: a.ticketType,
           status: a.status,
           paid: a.paid,
+          optIn: a.optIn,
+          attended: a.attended,
+          source: a.source,
         }))}
         canEdit={can(user, 'attendees:edit')}
         showContact={showContact}

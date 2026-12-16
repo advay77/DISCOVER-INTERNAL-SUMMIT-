@@ -196,6 +196,15 @@ optional `workstreamId` — null means Annual Summit), `Channel` (type
 bumped on any change for changes-only polling), `Reaction`, `FileAsset`, `Notification`,
 `ActivityLog`, `RateCounter`, `AuditLog`.
 
+**Community layer (Dan's feedback, Dec 2026):** `Page` (self-serve CMS, public at
+`/p/[slug]`, light markdown via `components/Markdown.tsx` — React elements only, no raw
+HTML), `Organization`, `Contact` (+ `ContactRole` history with start/end dates, source,
+opt-in; `saveAttendee` links registrations by email), `OrgGoal` + `WorkstreamGoal` +
+`WorkstreamPost` (workstream hub), `EventChecklistItem` (run-sheet, template in
+`lib/checklist.ts`), and `Event.meetingUrl` / `capacity`, `Attendee.optIn` / `attended` /
+`source` / `contactId`. New capabilities: `pages:*`, `members:*`, `updates:write`,
+`goals:edit`, `reports:view`. Reports logic lives in `lib/reports.ts`.
+
 **Schema changes must be additive with defaults** — production uses `prisma db push`
 (no migrations folder), and the same schema must work on SQLite and Postgres. Don't use
 Postgres-only types/features. For case-insensitive search use `icontains()` from `lib/db.ts`.
@@ -323,6 +332,10 @@ Microphone is allowed (voice notes); camera/geolocation are not.
 - Supabase **backups** must be enabled.
 - No password reset / no email at all (invites, digests) — President sets passwords.
 - No automated tests — verification so far has been scripted browser checks + manual.
+- Community layer placeholders: Zoom links are pasted by hand (no Zoom API); no email
+  sending for outreach (export CSV instead); no public registration form yet (registrations
+  are entered by staff); `/p/<slug>` pages live inside this app until the public site
+  (Website-Prototype- repo) reads them.
 - Decisions pending: do volunteers get `@channel`? message/file retention policy?
 - Later: email digests, calendar export, retro → next-year playbook, pinned messages,
   typing/online indicators, public summit page.
