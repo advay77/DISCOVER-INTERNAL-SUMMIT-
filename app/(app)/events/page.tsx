@@ -6,16 +6,17 @@ import { PageHeader, Card, Pill, Avatar, Empty, StatTile } from '@/components/ui
 import { IconAgenda, IconSpeaker, IconTeam, IconCheck } from '@/components/icons';
 import { longDate, daysUntil, relativeTime } from '@/lib/format';
 import { NewEvent } from './NewEvent';
+import { YearView } from './YearView';
 import { KIND_LABEL, KIND_TONE, EVENT_KINDS } from '@/lib/eventKinds';
 import { checklistHealth } from '@/lib/checklist';
 
 export default async function EventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kind?: string }>;
+  searchParams: Promise<{ kind?: string; year?: string }>;
 }) {
   const user = await requireUser();
-  const { kind } = await searchParams;
+  const { kind, year: askedYear } = await searchParams;
 
   const restriction = restrictionFilter(user);
   const where: any = restriction ? { AND: [restriction] } : {};
@@ -45,6 +46,11 @@ export default async function EventsPage({
 
   const canCreate = can(user, 'tasks:edit');
   const kinds = EVENT_KINDS;
+  const thisYear = new Date().getFullYear();
+  const years = Array.from(new Set([thisYear, thisYear + 1, ...events.map((e) => e.startDate.getFullYear())])).sort();
+  // Open on the year of the next event, so late in December the card is not empty.
+  const nextUp = events.filter((e) => e.endDate >= new Date() && e.status !== 'cancelled').sort((a, b) => +a.startDate - +b.startDate)[0];
+  const year = years.includes(Number(askedYear)) ? Number(askedYear) : nextUp?.startDate.getFullYear() ?? thisYear;
 
   const Row = ({ e }: { e: (typeof events)[number] }) => {
     const away = daysUntil(e.startDate);
@@ -108,7 +114,7 @@ export default async function EventsPage({
       <PageHeader
         title="Events"
         subtitle="Everything DISCOVER runs — the Annual Summit, and the webinars, networking evenings and campus sessions around it."
-        action={canCreate ? <NewEvent workstreams={workstreams} people={people} /> : undefined}
+        action={canCreate ? <NewEvent meId={user.id} workstreams={workstreams} people={people} /> : undefined}
       />
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
@@ -132,6 +138,13 @@ export default async function EventsPage({
           icon={<IconCheck size={17} />}
         />
       </div>
+
+      <YearView
+        year={year}
+        years={years.slice(-4)}
+        events={events}
+        href={(y) => `/events?year=${y}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`}
+      />
 
       <div className="chip-row mb-4 flex flex-wrap gap-2">
         <Link prefetch={false}

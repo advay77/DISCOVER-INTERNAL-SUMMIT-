@@ -4,7 +4,7 @@ export const KIND_LABEL: Record<string, string> = {
   webinar: 'Webinar',
   networking: 'Networking',
   academic: 'Academic',
-  other: 'Event',
+  other: 'Other event',
 };
 
 export const KIND_TONE: Record<string, string> = {
@@ -15,4 +15,4 @@ export const KIND_TONE: Record<string, string> = {
   other: 'neutral',
 };
 
-export const EVENT_KINDS = ['summit', 'webinar', 'networking', 'academic'] as const;
+export const EVENT_KINDS = ['summit', 'webinar', 'networking', 'academic', 'other'] as const;
