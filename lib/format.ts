@@ -75,3 +75,8 @@ export function pct(part: number, whole: number) {
   if (!whole) return 0;
   return Math.round((part / whole) * 100);
 }
+
+/** "1 task", "3 tasks"; pass the plural when it is not just an s. */
+export function plural(n: number, one: string, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}

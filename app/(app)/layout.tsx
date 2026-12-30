@@ -61,7 +61,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ? [{ href: '/members', label: 'Members', icon: 'members' as const, group: 'Community' }]
       : []),
     ...(can(user, 'pages:view') ? [{ href: '/pages', label: 'Pages', icon: 'pages' as const, group: 'Community' }] : []),
-    ...(can(user, 'reports:view') ? [{ href: '/reports', label: 'Reports', icon: 'reports' as const, group: 'Community' }] : []),
+    ...(can(user, 'reports:view') ? [{ href: '/reports', label: 'Data and reports', icon: 'reports' as const, group: 'Community' }] : []),
     ...(can(user, 'team:view')
       ? [{ href: '/workstreams', label: 'Workstreams', icon: 'workstreams' as const, group: 'Organisation' }]
       : []),

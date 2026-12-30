@@ -5,6 +5,7 @@ import { PageHeader, Pill, Avatar, Empty } from '@/components/ui';
 import { AxisLabels, Lifeline, makeAxis } from '@/components/Lifeline';
 import { loadCompanies, loadPeople, type Person } from '@/lib/journeys';
 import { LADDER, SPAN_COLOR, STAGES, duration, monthYear, served, spell, stageOf, type Span, type StageKey } from '@/lib/stages';
+import { plural } from '@/lib/format';
 import { ASSOCIATION_LABEL, ROLE_LABEL, ROLE_TONE } from '@/lib/members';
 
 /**
@@ -25,8 +26,6 @@ const SORTS = {
 } as const;
 
 const work = (p: Person) => p.tasksDone + p.eventsRun * 5 + p.talks * 3 + p.eventsAttended;
-
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /** What someone has done, in words. Only what is recorded, so zeros are left out. */
 function done(p: Person) {

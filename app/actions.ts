@@ -112,6 +112,12 @@ export async function createTask(data: FormData) {
 
 /* ----------------------------------------------------------------- events */
 
+/** A picked day (saved as midnight UTC) at a time of day, in the server's zone. */
+function atTime(day: Date, time: string) {
+  const [hh, mm] = time.split(':').map((n) => Number(n));
+  return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), Number.isFinite(hh) ? hh : 17, Number.isFinite(mm) ? mm : 0);
+}
+
 export async function createEvent(data: FormData) {
   const user = await requireUser();
   if (scopeOf(user, 'tasks:edit') === 'none') return { error: 'You cannot create events.' };
@@ -124,9 +130,7 @@ export async function createEvent(data: FormData) {
 
   // Combine the date and the time into one start, then give it a sensible length.
   const time = text(data.get('time'), 5) || '17:00';
-  const [hh, mm] = time.split(':').map((n) => Number(n));
-  const start = new Date(day);
-  start.setHours(Number.isFinite(hh) ? hh : 17, Number.isFinite(mm) ? mm : 0, 0, 0);
+  const start = atTime(day, time);
 
   const kind = oneOf(data.get('kind'), ['webinar', 'networking', 'academic', 'other'] as const, 'webinar');
   const hours = kind === 'webinar' ? 1 : 3;
@@ -1341,9 +1345,45 @@ export async function updateEventDetails(data: FormData) {
   const meetingUrl = safeUrl(linkRaw);
   if (linkRaw && (!meetingUrl || !meetingUrl.startsWith('https://'))) return { error: 'The meeting link must start with https://.' };
   const cap = text(data.get('capacity'), 7);
+  const name = text(data.get('name'), BOUND.title);
+  if (!name) return { error: 'Give the event a name.' };
+
+  // A new workstream or owner has to exist, and a Finance one is not a choice
+  // for someone who cannot see it.
+  const wsId = validId(data.get('workstreamId'));
+  const ws = wsId ? await workstreamFor(wsId) : null;
+  if (wsId && (!ws || (ws.restricted && scopeOf(user, 'finance:view') === 'none'))) return { error: 'Workstream not found.' };
+  const ownerId = validId(data.get('ownerId'));
+  if (ownerId && !(await db.user.findUnique({ where: { id: ownerId }, select: { id: true } }))) return { error: 'Owner not found.' };
+
+  // The summit's two days are set in Admin, so only smaller events move here.
+  let startDate = event.startDate;
+  if (event.kind !== 'summit') {
+    const day = validDate(data.get('date'));
+    if (!day) return { error: 'Pick a date.' };
+    startDate = atTime(day, text(data.get('time'), 5));
+  }
+  const moved = startDate.getTime() - event.startDate.getTime();
+  if (Math.abs(moved) >= 86_400_000) {
+    const open = await db.eventChecklistItem.findMany({ where: { eventId: event.id, done: false, dueDate: { not: null } } });
+    await db.$transaction(
+      open.map((i) => db.eventChecklistItem.update({ where: { id: i.id }, data: { dueDate: new Date(i.dueDate!.getTime() + moved) } })),
+    );
+  }
+
   await db.event.update({
     where: { id: event.id },
     data: {
+      name,
+      description: optionalText(data.get('description'), BOUND.notes),
+      venue: optionalText(data.get('venue'), BOUND.title),
+      guest: optionalText(data.get('guest'), BOUND.name),
+      guestTitle: optionalText(data.get('guestTitle'), BOUND.title),
+      ownerId,
+      workstreamId: ws?.id ?? null,
+      startDate,
+      endDate: new Date(event.endDate.getTime() + moved),
+      ...(event.kind === 'summit' ? {} : { cycle: startDate.getFullYear() }),
       status: oneOf(data.get('status'), ['planning', 'scheduled', 'complete', 'cancelled'] as const, event.status as any),
       meetingUrl,
       capacity: cap ? wholeNumber(cap, 1, 100000, event.capacity ?? 100) : null,
@@ -1353,6 +1393,48 @@ export async function updateEventDetails(data: FormData) {
   revalidatePath(`/events/${event.id}`);
   revalidatePath('/events');
   return { ok: true };
+}
+
+/**
+ * Books the next one of a regular event: same team, place and checklist, on a
+ * new date. What belongs to the old date (guest, link, registrations) stays there.
+ */
+export async function repeatEvent(data: FormData) {
+  const user = await requireUser();
+  const event = await editableEvent(user, data.get('eventId'));
+  if (!event) return { error: 'You cannot repeat this event.' };
+  if (event.kind === 'summit') return { error: 'A new Summit is set up in Admin.' };
+  const day = validDate(data.get('date'));
+  if (!day) return { error: 'Pick a date.' };
+  const two = (n: number) => String(n).padStart(2, '0');
+  const startDate = atTime(day, `${two(event.startDate.getHours())}:${two(event.startDate.getMinutes())}`);
+  const shift = startDate.getTime() - event.startDate.getTime();
+  const steps = await db.eventChecklistItem.findMany({ where: { eventId: event.id }, orderBy: { order: 'asc' } });
+  const next = await db.event.create({
+    data: {
+      name: event.name,
+      cycle: startDate.getFullYear(),
+      kind: event.kind,
+      description: event.description,
+      startDate,
+      endDate: new Date(event.endDate.getTime() + shift),
+      venue: event.venue,
+      city: event.city,
+      ownerId: event.ownerId,
+      hostId: event.hostId,
+      workstreamId: event.workstreamId,
+      capacity: event.capacity,
+      status: 'planning',
+      checklist: {
+        create: steps.length
+          ? steps.map((s) => ({ stage: s.stage, label: s.label, order: s.order, ownerId: s.ownerId, dueDate: s.dueDate ? new Date(s.dueDate.getTime() + shift) : null }))
+          : standardChecklist(startDate, event.kind),
+      },
+    },
+  });
+  await log(user.id, 'created', 'event', next.name, next.id);
+  revalidatePath('/events');
+  return { ok: true, id: next.id };
 }
 
 export async function toggleChecklistItem(itemId: string) {

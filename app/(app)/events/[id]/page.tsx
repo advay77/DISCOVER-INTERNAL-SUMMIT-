@@ -1,14 +1,21 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { requireUser, can, scopeFilter, scopeOf, allows } from '@/lib/authz';
+import { requireUser, can, scopeFilter, scopeOf, allows, visibleWorkstreams } from '@/lib/authz';
 import { RunSheet } from './RunSheet';
 import { EventSettingsForm } from './EventSettingsForm';
+import { Overview } from './Overview';
+import { RunAgain } from './RunAgain';
 import { AttendeeList } from '../../attendees/AttendeeList';
 import { db } from '@/lib/db';
 import { Card, Pill, Avatar, StatusPill, Empty, Bar } from '@/components/ui';
 import { Thread } from '@/components/Thread';
 import { longDate, clockTime, dueLabel, daysUntil, pct } from '@/lib/format';
 import { KIND_LABEL, KIND_TONE } from '@/lib/eventKinds';
+
+const two = (n: number) => String(n).padStart(2, '0');
+// Read back in the same (server) time zone the event was saved in.
+const localDate = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+const localTime = (d: Date) => `${two(d.getHours())}:${two(d.getMinutes())}`;
 
 export default async function EventDetail({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
@@ -24,13 +31,13 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
   if (event.workstream?.restricted && scopeOf(user, 'finance:view') === 'none') notFound();
 
   const showContact = can(user, 'attendees:contact');
-  const [tasks, registrations, checklist, people] = await Promise.all([
+  const [tasks, registrations, checklist, people, workstreams] = await Promise.all([
     can(user, 'tasks:view')
       ? db.task.findMany({
           where: { AND: [scopeFilter(user, 'tasks:view'), { eventId: id }] },
           orderBy: [{ status: 'asc' }, { dueDate: 'asc' }],
           include: { owner: true },
-          take: 100,
+          take: 300,
         })
       : [],
     can(user, 'attendees:view')
@@ -38,6 +45,7 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
       : [],
     db.eventChecklistItem.findMany({ where: { eventId: id }, orderBy: [{ order: 'asc' }] }),
     db.user.findMany({ where: { isActive: true }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
+    db.workstream.findMany({ where: visibleWorkstreams(user), orderBy: { order: 'asc' }, select: { id: true, name: true } }),
   ]);
   const attendees = registrations.filter((a) => a.status !== 'Cancelled').length;
   const attendedCount = registrations.filter((a) => a.attended).length;
@@ -103,6 +111,16 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
           </div>
         </div>
       </section>
+
+      <Overview
+        steps={checklist}
+        tasks={can(user, 'tasks:view') ? tasks : null}
+        registered={can(user, 'attendees:view') ? attendees : null}
+        attended={attendedCount}
+        target={isSummit ? event.goalRegistrants : event.capacity}
+        past={event.endDate < new Date()}
+        people={people}
+      />
 
       {/* Summit gets its deep modules; smaller events do not need them. */}
       {isSummit && (
@@ -186,13 +204,28 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
               </div>
             </dl>
             {canEditEvent && (
-              <div className="mt-4">
+              <div className="mt-4 flex flex-wrap gap-2">
                 <EventSettingsForm
                   eventId={event.id}
                   status={event.status}
                   meetingUrl={event.meetingUrl}
                   capacity={event.capacity}
+                  details={{
+                    name: event.name,
+                    description: event.description ?? '',
+                    venue: event.venue ?? '',
+                    guest: event.guest ?? '',
+                    guestTitle: event.guestTitle ?? '',
+                    ownerId: event.ownerId ?? '',
+                    workstreamId: event.workstreamId ?? '',
+                    // The summit runs over two days, so its dates are set in Admin.
+                    date: isSummit ? null : localDate(event.startDate),
+                    time: localTime(event.startDate),
+                  }}
+                  people={people}
+                  workstreams={workstreams}
                 />
+                {!isSummit && <RunAgain eventId={event.id} />}
               </div>
             )}
 
@@ -218,6 +251,7 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
           </Card>
 
           {/* Setup through follow-up, at a glance */}
+          <div id="checklist" className="scroll-mt-4">
           <Card title="Checklist">
             <RunSheet
               eventId={event.id}
@@ -234,8 +268,10 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
               meId={user.id}
             />
           </Card>
+          </div>
 
           {can(user, 'attendees:view') && (
+            <div id="registrations" className="scroll-mt-4">
             <AttendeeList
               title={`Registrations — ${attendees}`}
               eventId={event.id}
@@ -255,9 +291,11 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
               showContact={showContact}
               exportAction={null}
             />
+            </div>
           )}
 
           {/* Its tasks */}
+          <div id="tasks" className="scroll-mt-4">
           <Card
             title={`Tasks — ${done} of ${tasks.length} done`}
             bodyClass="divide-y divide-line p-0"
@@ -300,6 +338,7 @@ export default async function EventDetail({ params }: { params: Promise<{ id: st
               </>
             )}
           </Card>
+          </div>
 
         </div>
 

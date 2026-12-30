@@ -212,6 +212,14 @@ built in `lib/journeys.ts`, with stages and durations in `lib/stages.ts`. Capabi
 (everyone by default; no emails or notes). `Organization.isMember/memberSince` mirror the open
 `member` row in `OrganizationRole`. A missing start date is shown as missing, never guessed.
 
+**Workspace, events and reports (client list, Dec 2026):** `/workstreams` has four tabs (Teams,
+Who does what, Updates, Resources) and a composer for any team you may post to; progress bars come
+from `components/TaskProgress.tsx`. `/events` opens with a year view; an event page opens with
+`Overview` (stages, tasks, registrations, needs action), is fully editable by its team, and can be
+run again on a new date (`repeatEvent`). `/reports` has Overview, Membership, Event attendance,
+Engagement and Downloads; figures are in `lib/reports.ts`, charts in `components/Charts.tsx`, and
+every download is listed in `lib/datasets.ts`, which the export route also checks.
+
 **Schema changes must be additive with defaults** — production uses `prisma db push`
 (no migrations folder), and the same schema must work on SQLite and Postgres. Don't use
 Postgres-only types/features. For case-insensitive search use `icontains()` from `lib/db.ts`.

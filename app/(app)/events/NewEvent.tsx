@@ -14,9 +14,11 @@ const KINDS = [
 ];
 
 export function NewEvent({
+  meId,
   workstreams,
   people,
 }: {
+  meId: string;
   workstreams: { id: string; name: string }[];
   people: { id: string; name: string }[];
 }) {
@@ -125,7 +127,7 @@ export function NewEvent({
                 </div>
                 <div>
                   <label className="label">Owner</label>
-                  <select name="ownerId" className="input mt-1.5">
+                  <select name="ownerId" defaultValue={meId} className="input mt-1.5">
                     {people.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}

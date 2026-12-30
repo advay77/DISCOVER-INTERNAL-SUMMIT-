@@ -5,13 +5,23 @@ import { useRouter } from 'next/navigation';
 import clsx from 'clsx';
 import { createWorkstreamPost, deleteWorkstreamPost, togglePostPin } from '@/app/actions';
 
-const KINDS: [string, string][] = [
-  ['update', 'Update'],
-  ['resource', 'Resource'],
-  ['decision', 'Decision'],
+/** What each kind is for, and what to type for it. */
+const KINDS: [key: string, label: string, prompt: string][] = [
+  ['update', 'Update', 'What is your team working on?'],
+  ['resource', 'Resource', 'Name the template, guide or folder'],
+  ['decision', 'Decision', 'What was decided?'],
 ];
 
-export function PostComposer({ workstreamId, goals }: { workstreamId: string; goals: { id: string; title: string }[] }) {
+/** On a team's page the team is known; on the shared workspace you pick one of yours. */
+export function PostComposer({
+  workstreamId,
+  teams,
+  goals,
+}: {
+  workstreamId?: string;
+  teams?: { id: string; name: string }[];
+  goals: { id: string; title: string }[];
+}) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState('update');
   const [error, setError] = useState<string | null>(null);
@@ -20,9 +30,16 @@ export function PostComposer({ workstreamId, goals }: { workstreamId: string; go
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="w-full rounded-tile border border-dashed border-line-strong px-4 py-3 text-left text-[13.5px] text-ink-faint hover:border-ink/40 hover:text-ink">
-        Share an update, a resource or a decision…
-      </button>
+      <div>
+        <p className="mb-2 text-[13px] text-ink-muted">Share with the teams</p>
+        <div className="flex flex-wrap gap-2">
+          {KINDS.map(([k, l]) => (
+            <button key={k} type="button" onClick={() => { setKind(k); setOpen(true); }} className="btn-ghost min-h-[40px] flex-1 sm:flex-none">
+              {l === 'Update' ? 'Post an update' : l === 'Resource' ? 'Add a resource' : 'Record a decision'}
+            </button>
+          ))}
+        </div>
+      </div>
     );
   }
   return (
@@ -38,7 +55,16 @@ export function PostComposer({ workstreamId, goals }: { workstreamId: string; go
         })
       }
     >
-      <input type="hidden" name="workstreamId" value={workstreamId} />
+      {teams ? (
+        <div>
+          <label className="label" htmlFor="post-team">Team</label>
+          <select id="post-team" name="workstreamId" className="input mt-1.5">
+            {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </div>
+      ) : (
+        <input type="hidden" name="workstreamId" value={workstreamId} />
+      )}
       <input type="hidden" name="kind" value={kind} />
       <div className="flex flex-wrap gap-1.5">
         {KINDS.map(([k, l]) => (
@@ -46,16 +72,17 @@ export function PostComposer({ workstreamId, goals }: { workstreamId: string; go
             key={k}
             type="button"
             onClick={() => setKind(k)}
-            className={clsx('rounded-full px-3 py-1 text-[12.5px] font-medium', kind === k ? 'bg-navy text-white' : 'bg-white text-ink-muted')}
+            aria-pressed={kind === k}
+            className={clsx('min-h-[34px] rounded-full px-3.5 text-[13px] font-medium', kind === k ? 'bg-navy text-white' : 'bg-white text-ink-muted')}
           >
             {l}
           </button>
         ))}
       </div>
-      <input name="title" required className="input" placeholder={kind === 'resource' ? 'Sponsor outreach email template' : 'What is happening'} aria-label="Title" autoFocus />
+      <input name="title" required className="input" placeholder={KINDS.find(([k]) => k === kind)![2]} aria-label="Title" autoFocus />
       <textarea name="body" rows={3} className="input" placeholder="Details (optional)" aria-label="Details" />
       <div className="grid gap-2 sm:grid-cols-2">
-        <input name="link" type="url" className="input" placeholder="Link (optional) https://…" aria-label="Link" />
+        <input name="link" type="url" className="input" placeholder={kind === 'resource' ? 'Link to it, https://…' : 'Link (optional) https://…'} aria-label="Link" />
         <select name="goalId" className="input" aria-label="Goal" defaultValue="">
           <option value="">Not tied to a goal</option>
           {goals.map((g) => (
