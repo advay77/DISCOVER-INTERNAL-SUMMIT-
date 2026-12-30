@@ -19,7 +19,7 @@ import {
 import { SESSION_KINDS, fromInputTime, toMinutes } from '@/lib/agenda';
 import { hashPassword } from '@/lib/auth';
 import { standardChecklist, STAGES } from '@/lib/checklist';
-import { CONTACT_ROLES, SOURCES, ORG_KINDS } from '@/lib/members';
+import { CONTACT_ROLES, SOURCES, ORG_KINDS, ASSOCIATIONS, ASSOCIATION_LABEL } from '@/lib/members';
 import { TEMPLATES, slugify, validSlug, safeUrl } from '@/lib/pages';
 
 async function log(actorId: string, verb: string, entityType: string, summary: string, entityId?: string) {
@@ -1085,18 +1085,133 @@ export async function saveOrganization(data: FormData) {
   const org = oid ? await db.organization.findUnique({ where: { id: oid } }) : null;
   if (!org) return { error: 'Organisation not found.' };
   const isMember = data.get('isMember') === 'on';
+  const memberSince = isMember ? validDate(data.get('memberSince')) ?? org.memberSince ?? new Date() : null;
   await db.organization.update({
     where: { id: org.id },
     data: {
       kind: oneOf(data.get('kind'), ORG_KINDS, org.kind as any),
       isMember,
-      memberSince: isMember ? validDate(data.get('memberSince')) ?? org.memberSince ?? new Date() : null,
+      memberSince,
       notes: optionalText(data.get('notes'), BOUND.notes),
     },
   });
+  // Keep the association history in step, so ticking or unticking "member" here
+  // is remembered instead of overwritten.
+  const openRow = await db.organizationRole.findFirst({ where: { organizationId: org.id, kind: 'member', endedAt: null } });
+  if (isMember) {
+    if (openRow) await db.organizationRole.update({ where: { id: openRow.id }, data: { startedAt: memberSince! } });
+    else await db.organizationRole.create({ data: { organizationId: org.id, kind: 'member', startedAt: memberSince! } });
+  } else if (openRow) {
+    await db.organizationRole.update({ where: { id: openRow.id }, data: { endedAt: new Date() } });
+  } else if (org.isMember && org.memberSince) {
+    await db.organizationRole.create({
+      data: { organizationId: org.id, kind: 'member', startedAt: org.memberSince, endedAt: new Date() },
+    });
+  }
   await log(user.id, 'updated', 'organization', org.name, org.id);
   revalidatePath('/members');
+  revalidatePath('/journeys');
   return { ok: true };
+}
+
+/** Writes the open "member" row back onto the organisation's own fields. */
+async function syncOrgMembership(organizationId: string) {
+  const open = await db.organizationRole.findFirst({
+    where: { organizationId, kind: 'member', endedAt: null },
+    orderBy: { startedAt: 'asc' },
+  });
+  await db.organization.update({
+    where: { id: organizationId },
+    data: { isMember: !!open, memberSince: open?.startedAt ?? null },
+  });
+}
+
+export async function addOrgAssociation(data: FormData) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const oid = validId(data.get('organizationId'));
+  const org = oid ? await db.organization.findUnique({ where: { id: oid } }) : null;
+  if (!org) return { error: 'Organisation not found.' };
+  const kind = oneOf(data.get('kind'), ASSOCIATIONS, 'member');
+  const startedAt = validDate(data.get('startedAt'));
+  if (!startedAt) return { error: 'Add the date it started.' };
+  const endedAt = validDate(data.get('endedAt'));
+  if (endedAt && endedAt < startedAt) return { error: 'The end date is before the start date.' };
+  if (kind === 'member') {
+    // Members entered before this history existed have only a "since" date: give
+    // it a row first, or the sync below would drop their membership.
+    const open = await db.organizationRole.findFirst({ where: { organizationId: org.id, kind, endedAt: null } });
+    if (org.isMember && !open) {
+      await db.organizationRole.create({ data: { organizationId: org.id, kind, startedAt: org.memberSince ?? org.createdAt } });
+    }
+    if (org.isMember && !endedAt) return { error: `${org.name} is already a current member. End that first, or change its date with Edit.` };
+  }
+  await db.organizationRole.create({
+    data: { organizationId: org.id, kind, startedAt, endedAt, note: optionalText(data.get('note'), BOUND.shortText) },
+  });
+  if (kind === 'member') await syncOrgMembership(org.id);
+  await log(user.id, 'added', 'organization', `${org.name} → ${ASSOCIATION_LABEL[kind]}`, org.id);
+  revalidatePath('/journeys');
+  revalidatePath('/members');
+  return { ok: true };
+}
+
+export async function endOrgAssociation(rowId: string) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const row = validId(rowId) ? await db.organizationRole.findUnique({ where: { id: rowId } }) : null;
+  if (!row) return { error: 'Not found.' };
+  await db.organizationRole.update({ where: { id: row.id }, data: { endedAt: row.endedAt ? null : new Date() } });
+  if (row.kind === 'member') await syncOrgMembership(row.organizationId);
+  revalidatePath('/journeys');
+  revalidatePath('/members');
+  return { ok: true };
+}
+
+export async function deleteOrgAssociation(rowId: string) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const row = validId(rowId) ? await db.organizationRole.findUnique({ where: { id: rowId } }) : null;
+  if (!row) return { error: 'Not found.' };
+  await db.organizationRole.delete({ where: { id: row.id } });
+  if (row.kind === 'member') await syncOrgMembership(row.organizationId);
+  revalidatePath('/journeys');
+  revalidatePath('/members');
+  return { ok: true };
+}
+
+/**
+ * Gives someone who has a login their first dated entry, creating (or linking)
+ * their membership record. This is how the existing team gets real start dates.
+ */
+export async function startJourney(data: FormData) {
+  const user = await requireUser();
+  if (!can(user, 'members:edit')) return { error: 'You cannot edit the membership database.' };
+  const uid = validId(data.get('userId'));
+  const person = uid ? await db.user.findUnique({ where: { id: uid } }) : null;
+  if (!person) return { error: 'Person not found.' };
+  const startedAt = validDate(data.get('startedAt'));
+  if (!startedAt) return { error: 'Add the date they started.' };
+  if (startedAt > new Date()) return { error: 'The start date is in the future.' };
+  const role = oneOf(data.get('role'), CONTACT_ROLES, 'volunteer');
+
+  const email = person.email.toLowerCase();
+  const existing =
+    (await db.contact.findUnique({ where: { userId: person.id } })) ?? (await db.contact.findUnique({ where: { email } }));
+  if (existing?.userId && existing.userId !== person.id) return { error: 'That email belongs to another record.' };
+  // The seeded accounts say "Member company" where the employer is unknown.
+  const employer = person.company && person.company !== 'Member company' ? person.company : null;
+  const org = !existing && employer ? await upsertOrganization(employer) : null;
+  const contact = existing
+    ? await db.contact.update({ where: { id: existing.id }, data: { userId: person.id } })
+    : await db.contact.create({
+        data: { name: person.name, email, title: person.title, organizationId: org?.id ?? null, userId: person.id },
+      });
+  await db.contactRole.create({ data: { contactId: contact.id, role, startedAt } });
+  await log(user.id, 'added', 'contact', `${person.name} → ${role}`, contact.id);
+  revalidatePath('/journeys');
+  revalidatePath('/members');
+  return { ok: true, id: contact.id };
 }
 
 /* ---------------------------------------------------------- workstream hub */

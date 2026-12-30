@@ -205,6 +205,13 @@ opt-in; `saveAttendee` links registrations by email), `OrgGoal` + `WorkstreamGoa
 `source` / `contactId`. New capabilities: `pages:*`, `members:*`, `updates:write`,
 `goals:edit`, `reports:view`. Reports logic lives in `lib/reports.ts`.
 
+**Member Journeys (`/journeys`):** who has been with DISCOVER, for how long and what they did,
+for people and companies, on one shared time axis (`components/Lifeline.tsx`). Read-only view over
+`Contact`/`ContactRole`, `OrganizationRole` (company history), `User`, tasks, events and speakers;
+built in `lib/journeys.ts`, with stages and durations in `lib/stages.ts`. Capability `journeys:view`
+(everyone by default; no emails or notes). `Organization.isMember/memberSince` mirror the open
+`member` row in `OrganizationRole`. A missing start date is shown as missing, never guessed.
+
 **Schema changes must be additive with defaults** — production uses `prisma db push`
 (no migrations folder), and the same schema must work on SQLite and Postgres. Don't use
 Postgres-only types/features. For case-insensitive search use `icontains()` from `lib/db.ts`.

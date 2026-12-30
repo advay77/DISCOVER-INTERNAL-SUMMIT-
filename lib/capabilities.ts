@@ -79,6 +79,7 @@ export const CAPABILITIES: CapabilityDef[] = [
   { key: 'pages:publish', group: 'Pages', label: 'Publish pages', help: 'Put a page live on the public site, or take it down.', scopes: ['all', 'none'] },
 
   // Membership database
+  { key: 'journeys:view', group: 'Members', label: 'See member journeys', help: 'Who has been with DISCOVER, for how long, and what they have done. No emails or notes.', scopes: ['all', 'none'] },
   { key: 'members:view', group: 'Members', label: 'See the membership database', help: 'People and organisations connected to DISCOVER, and their history.', scopes: ['all', 'none'] },
   { key: 'members:edit', group: 'Members', label: 'Edit the membership database', help: 'Add people, organisations and role history.', scopes: ['all', 'none'] },
   { key: 'members:contact', group: 'Members', label: 'See member emails', help: 'Personal data. Stripped from the response when denied.', scopes: ['all', 'none'], sensitive: true },
@@ -166,6 +167,7 @@ export const DEFAULT_MATRIX: Record<string, Record<string, Scope>> = {
     'team:view': 'all', 'team:contact': 'all',
     'retro:view': 'all', 'retro:write': 'all',
     'pages:view': 'all', 'pages:edit': 'own', 'pages:publish': 'none',
+    'journeys:view': 'all',
     'members:view': 'none', 'members:edit': 'none', 'members:contact': 'none', 'members:export': 'none',
     'updates:write': 'workstream', 'goals:edit': 'none',
     'reports:view': 'none',
