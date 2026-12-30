@@ -52,6 +52,8 @@ const PEOPLE: Seed[] = [
     roles: [{ role: 'attendee', from: '2025-04-22', to: '2025-04-22' }, { role: 'volunteer', from: '2025-07-01' }, { role: 'member', from: '2026-03-01' }] },
   { name: 'Sample Alumni Eight', email: 'alumni.eight@example.com', org: 'Demo Logistics Ltd', source: 'campus', optIn: false,
     roles: [{ role: 'student', from: '2021-09-01', to: '2023-05-31' }, { role: 'alumni', from: '2023-06-01' }] },
+  { name: 'Sample Leader Ten', email: 'leader.ten@example.com', org: 'Sample Pharma Co.', title: 'Supply Chain Manager', source: 'campus', optIn: true,
+    roles: [{ role: 'student', from: '2021-09-01', to: '2023-05-31' }, { role: 'volunteer', from: '2023-06-01', to: '2025-01-31' }, { role: 'lead', from: '2025-02-01' }, { role: 'member', from: '2023-09-01' }] },
   { name: 'Demo Attendee Nine', email: 'attendee.nine@example.com', source: 'linkedin', optIn: true, roles: [] },
 ];
 
@@ -81,6 +83,13 @@ async function main() {
   const orgs = Object.fromEntries(
     await Promise.all(ORGS.map(async (o) => [o.name, await db.organization.create({ data: o })] as const)),
   );
+  await db.organizationRole.createMany({
+    data: [
+      { organizationId: orgs['Sample Pharma Co.'].id, kind: 'member', startedAt: d('2023-03-01') },
+      { organizationId: orgs['Sample Pharma Co.'].id, kind: 'sponsor', startedAt: d('2024-05-01'), endedAt: d('2025-05-31'), note: 'Sample sponsorship' },
+      { organizationId: orgs['Example Consulting Group'].id, kind: 'member', startedAt: d('2022-01-01'), endedAt: d('2024-12-31') },
+    ],
+  });
   const contacts: Record<string, { id: string }> = {};
   for (const p of PEOPLE) {
     contacts[p.email] = await db.contact.create({

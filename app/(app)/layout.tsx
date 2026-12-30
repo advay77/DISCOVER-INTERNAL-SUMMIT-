@@ -54,6 +54,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can(user, 'chat:use')
       ? [{ href: '/chat', label: 'Messages', icon: 'chat' as const, badge: unread, group: '' }]
       : []),
+    ...(can(user, 'journeys:view')
+      ? [{ href: '/journeys', label: 'Member journeys', icon: 'journeys' as const, group: 'Community' }]
+      : []),
     ...(can(user, 'members:view')
       ? [{ href: '/members', label: 'Members', icon: 'members' as const, group: 'Community' }]
       : []),

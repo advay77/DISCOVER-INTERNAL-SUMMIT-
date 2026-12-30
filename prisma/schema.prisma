@@ -575,7 +575,24 @@ model Organization {
   memberSince DateTime?
   notes       String?
   contacts    Contact[]
+  associations OrganizationRole[]
   createdAt   DateTime  @default(now())
+}
+
+/// One stretch of an organisation's relationship with DISCOVER, the company
+/// counterpart of ContactRole. Open-ended while endedAt is null.
+/// Organization.isMember / memberSince mirror the open "member" row.
+model OrganizationRole {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kind           String // member | sponsor | partner | host
+  startedAt      DateTime     @default(now())
+  endedAt        DateTime?
+  note           String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
 }
 
 /// Anyone connected to DISCOVER — student, attendee, member, volunteer,
@@ -613,7 +630,7 @@ model ContactRole {
   id        String    @id @default(cuid())
   contactId String
   contact   Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
-  role      String // student | attendee | member | volunteer | speaker | sponsor | mentor | board | alumni
+  role      String // student | attendee | member | volunteer | speaker | sponsor | mentor | lead | officer | board | alumni
   startedAt DateTime  @default(now())
   endedAt   DateTime?
   note      String?

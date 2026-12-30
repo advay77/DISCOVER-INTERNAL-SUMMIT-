@@ -221,6 +221,16 @@ export const IconMembers = ({ size = 16, className }: P) => (
   </svg>
 );
 
+/** A line that climbs through three stops. */
+export const IconJourney = ({ size = 16, className }: P) => (
+  <svg {...base(size, className)}>
+    <circle cx="5" cy="18.5" r="2.2" />
+    <circle cx="12" cy="12" r="2.2" />
+    <circle cx="19" cy="5.5" r="2.2" />
+    <path d="M6.6 17l3.8-3.5M13.6 10.5l3.8-3.5" />
+  </svg>
+);
+
 export const IconReport = ({ size = 16, className }: P) => (
   <svg {...base(size, className)}>
     <path d="M3.5 20.5h17" />
@@ -258,6 +268,7 @@ export const NAV_ICONS = {
   admin: IconAdmin,
   pages: IconPage,
   members: IconMembers,
+  journeys: IconJourney,
   reports: IconReport,
   workstreams: IconStreams,
 } as const;

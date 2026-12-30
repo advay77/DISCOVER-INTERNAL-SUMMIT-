@@ -12,6 +12,8 @@ export const CONTACT_ROLES = [
   'speaker',
   'sponsor',
   'mentor',
+  'lead',
+  'officer',
   'board',
   'alumni',
 ] as const;
@@ -24,6 +26,8 @@ export const ROLE_LABEL: Record<string, string> = {
   speaker: 'Speaker',
   sponsor: 'Sponsor contact',
   mentor: 'Mentor',
+  lead: 'Workstream lead',
+  officer: 'Officer',
   board: 'Board',
   alumni: 'Alumni',
 };
@@ -36,6 +40,8 @@ export const ROLE_TONE: Record<string, string> = {
   speaker: 'navy',
   sponsor: 'accent',
   mentor: 'ok',
+  lead: 'navy',
+  officer: 'navy',
   board: 'navy',
   alumni: 'neutral',
 };
@@ -51,6 +57,16 @@ export const SOURCE_LABEL: Record<string, string> = {
   campus: 'Campus outreach',
   member: 'Member company',
   other: 'Other',
+};
+
+/** How a company, school or partner is connected to DISCOVER over time. */
+export const ASSOCIATIONS = ['member', 'sponsor', 'partner', 'host'] as const;
+
+export const ASSOCIATION_LABEL: Record<string, string> = {
+  member: 'Member organisation',
+  sponsor: 'Sponsor',
+  partner: 'Partner',
+  host: 'Event host',
 };
 
 export const ORG_KINDS = ['company', 'university', 'nonprofit', 'other'] as const;
